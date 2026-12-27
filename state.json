@@ -1,9 +1,9 @@
 {
-  "last_notified_price": null,
-  "in_stock": null,
-  "last_product_title": null,
-  "last_store": null,
-  "last_check_utc": null,
-  "last_notification_utc": null,
+  "last_notified_price": 16799.0,
+  "in_stock": true,
+  "last_product_title": "Consola Xbox Series X 1TB",
+  "last_store": "Mercado Libre",
+  "last_check_utc": "2026-12-27T06:32:48.405208+00:00",
+  "last_notification_utc": "2026-12-27T06:32:48.405208+00:00",
   "last_inactivity_notice_utc": null
 }
