@@ -1,0 +1,51 @@
+name: Monitor Xbox Series X 1TB
+
+on:
+  schedule:
+    # Culiacán, Sinaloa es UTC-7 permanente (sin horario de verano).
+    # Se usa minuto :03 para evitar picos/retrasos en la hora en punto de GitHub Actions.
+    - cron: '3 16 * * *'   # 09:03 AM Culiacán (16:03 UTC)
+    - cron: '3 21 * * *'   # 02:03 PM Culiacán (21:03 UTC)
+    - cron: '3 5 * * *'    # 10:03 PM Culiacán (05:03 UTC del día siguiente)
+  workflow_dispatch:       # Permite ejecutar el bot manualmente con un clic para probar
+
+permissions:
+  contents: write
+
+jobs:
+  check-price:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+
+    steps:
+      - name: Descargar repositorio
+        uses: actions/checkout@v4
+
+      - name: Configurar Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Instalar dependencias
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+
+      - name: Ejecutar monitoreo de precios
+        env:
+          SERPAPI_API_KEY: ${{ secrets.SERPAPI_API_KEY }}
+          GREEN_API_URL: ${{ secrets.GREEN_API_URL }}
+          GREEN_API_ID_INSTANCE: ${{ secrets.GREEN_API_ID_INSTANCE }}
+          GREEN_API_TOKEN: ${{ secrets.GREEN_API_TOKEN }}
+          WHATSAPP_RECIPIENTS: ${{ secrets.WHATSAPP_RECIPIENTS }}
+        run: python bot.py
+
+      - name: Guardar nuevo estado si cambió
+        run: |
+          git config --local user.email "github-actions[bot]@users.noreply.github.com"
+          git config --local user.name "github-actions[bot]"
+          git add state.json
+          if ! git diff --cached --quiet; then
+            git commit -m "Actualiza state.json [skip ci]"
+            git push
+          fi
