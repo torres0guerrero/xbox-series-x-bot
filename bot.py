@@ -22,7 +22,6 @@ GREEN_API_ID = os.environ.get("GREEN_API_ID_INSTANCE", "").strip()
 GREEN_API_TOKEN = os.environ.get("GREEN_API_TOKEN", "").strip()
 ENV_RECIPIENTS = os.environ.get("WHATSAPP_RECIPIENTS", "").strip()
 
-# Evita enviar más de una vez el mensaje de cierre si el proceso recibe SIGTERM
 _shutdown_notified = False
 _sent_message_in_run = False
 
@@ -50,8 +49,19 @@ def format_mxn(value: float) -> str:
     return f"${value:,.2f} MXN"
 
 
+def now_culiacan_dt() -> datetime:
+    return datetime.now(CULIACAN_TZ)
+
+
 def now_culiacan_str() -> str:
-    return datetime.now(CULIACAN_TZ).strftime("%d/%m/%Y %I:%M %p (Culiacán UTC-7)")
+    return now_culiacan_dt().strftime("%d/%m/%Y %I:%M %p (Culiacán UTC-7)")
+
+
+def make_offer_fingerprint(offer: Dict[str, Any]) -> str:
+    price = round(float(offer["price"]), 2)
+    store = re.sub(r"\s+", " ", str(offer.get("source") or "").strip().lower())
+    title = re.sub(r"\s+", " ", str(offer.get("title") or "").strip().lower())
+    return f"{price:.2f}|{store}|{title}"
 
 
 def parse_price(raw_extracted: Any, raw_text: Any) -> Optional[float]:
@@ -62,7 +72,6 @@ def parse_price(raw_extracted: Any, raw_text: Any) -> Optional[float]:
     cleaned = re.sub(r"[^\d.,]", "", str(raw_text))
     if not cleaned:
         return None
-    # Formato típico México: 14,999.00
     if "," in cleaned and "." in cleaned:
         cleaned = cleaned.replace(",", "")
     elif "," in cleaned:
@@ -102,7 +111,6 @@ def send_whatsapp_text(chat_id: str, message: str) -> bool:
 
 
 def send_whatsapp_image(chat_id: str, image_url: str, caption: str) -> bool:
-    # GREEN-API requiere URL directa http/https y caption <= 1024 caracteres
     if not image_url or not image_url.startswith(("http://", "https://")):
         return send_whatsapp_text(chat_id, caption)
 
@@ -161,36 +169,27 @@ def is_valid_xbox_series_x_1tb(
     delivery = str(item.get("delivery") or "").strip()
     delivery_l = delivery.lower()
 
-    # 1. Debe ser Xbox Series X
     if "xbox" not in title_l:
         return False, "No es Xbox"
     if not ("series x" in title_l or "serie x" in title_l):
         return False, "No es Series X"
-
-    # 2. Debe ser versión de 1TB
-    has_1tb = bool(re.search(r"\b1\s*tb\b", title_l))
-    if not has_1tb:
+    if not re.search(r"\b1\s*tb\b", title_l):
         return False, "No especifica 1TB"
 
-    # 3. Excluir accesorios, Series S, 2TB, usados, reacondicionados
     for kw in config.get("excluded_keywords", []):
         if kw.lower() in title_l:
             return False, f"Excluido por palabra clave: {kw}"
 
-    # 4. Excluir si Google Shopping marca condición de segunda mano/usado
     if item.get("second_hand_condition"):
         return False, f"Condición no nueva: {item.get('second_hand_condition')}"
 
-    # 5. Validar tienda oficial (allowlist)
     if not any(store.lower() in source_l for store in config.get("official_stores", [])):
         return False, f"Tienda fuera de lista oficial: {source}"
 
-    # 6. Validar disponibilidad de envío / stock
     for dkw in config.get("excluded_delivery_keywords", []):
         if dkw.lower() in delivery_l:
             return False, f"Sin envío/stock ({delivery})"
 
-    # 7. Validar precio razonable (filtra controles, skins o fraudes)
     price = parse_price(item.get("extracted_price"), item.get("price"))
     min_price = float(config.get("min_sane_price_mxn", 7000.0))
     if price is None or price < min_price:
@@ -207,7 +206,7 @@ def fetch_google_shopping(query: str, config: Dict[str, Any]) -> List[Dict[str, 
         "gl": "mx",
         "hl": "es",
         "location": config.get("location", "Culiacan, Sinaloa, Mexico"),
-        "sort_by": "1",  # Precio de menor a mayor
+        "sort_by": "1",
         "api_key": SERPAPI_KEY,
     }
     resp = requests.get("https://serpapi.com/search.json", params=params, timeout=30)
@@ -219,10 +218,6 @@ def fetch_google_shopping(query: str, config: Dict[str, Any]) -> List[Dict[str, 
 
 
 def resolve_direct_store_link(offer: Dict[str, Any], config: Dict[str, Any]) -> str:
-    """
-    Si hay oferta real que notificar, intenta obtener el enlace directo a la tienda
-    usando SerpApi Immersive Product API (solo consume 1 búsqueda extra al avisar).
-    """
     fallback = offer.get("product_link") or offer.get("link") or ""
     if not config.get("use_immersive_direct_link", True):
         return fallback
@@ -243,14 +238,12 @@ def resolve_direct_store_link(offer: Dict[str, Any], config: Dict[str, Any]) -> 
         stores = (data.get("product_results") or {}).get("stores") or []
         target_source = str(offer.get("source") or "").lower()
 
-        # Prioriza la misma tienda oficial encontrada
         for s in stores:
             s_name = str(s.get("name") or "").lower()
             s_link = s.get("link")
             if s_link and (target_source in s_name or s_name in target_source):
                 return s_link
 
-        # Si no coincide el nombre exacto, toma el primer link directo
         for s in stores:
             if s.get("link"):
                 return s["link"]
@@ -261,11 +254,6 @@ def resolve_direct_store_link(offer: Dict[str, Any], config: Dict[str, Any]) -> 
 
 
 def find_best_offer(config: Dict[str, Any]) -> Tuple[Optional[Dict[str, Any]], bool]:
-    """
-    Retorna (mejor_oferta, consulta_exitosa).
-    Si hubo error de red/API en TODAS las búsquedas, consulta_exitosa=False
-    para no emitir una falsa alerta de 'agotado'.
-    """
     valid_offers: List[Dict[str, Any]] = []
     any_query_ok = False
 
@@ -278,7 +266,7 @@ def find_best_offer(config: Dict[str, Any]) -> Tuple[Optional[Dict[str, Any]], b
             continue
 
         for item in items:
-            ok, reason = is_valid_xbox_series_x_1tb(item, config)
+            ok, _reason = is_valid_xbox_series_x_1tb(item, config)
             if not ok:
                 continue
             price = parse_price(item.get("extracted_price"), item.get("price"))
@@ -301,7 +289,6 @@ def find_best_offer(config: Dict[str, Any]) -> Tuple[Optional[Dict[str, Any]], b
     if not valid_offers:
         return None, any_query_ok
 
-    # Ordenar de menor a mayor precio y deducir la mejor oferta
     valid_offers.sort(key=lambda x: x["price"])
     return valid_offers[0], True
 
@@ -313,32 +300,51 @@ def build_offer_message(
     prev_price: Optional[float],
     reason_header: str,
 ) -> str:
-    price = offer["price"]
+    price = round(float(offer["price"]), 2)
     old_price = offer.get("old_price")
-    ref_price = float(config.get("reference_price_mxn", 14999.0))
+    ref_price = round(float(config.get("reference_price_mxn", 14999.0)), 2)
     cp = config.get("target_postal_code", "80050")
 
-    # Calcular indicador de oferta / descuento % / bajada
     badges: List[str] = []
-    if old_price and old_price > price:
-        pct = ((old_price - price) / old_price) * 100
-        badges.append(f"🔥 Oferta en tienda: -{pct:.1f}% (antes {format_mxn(old_price)})")
-    if prev_price is not None and price < prev_price:
-        drop = prev_price - price
-        pct_drop = (drop / prev_price) * 100
-        badges.append(
-            f"📉 Bajó {format_mxn(drop)} (-{pct_drop:.1f}%) vs último aviso ({format_mxn(prev_price)})"
-        )
-    elif price < ref_price:
-        diff = ref_price - price
-        pct_ref = (diff / ref_price) * 100
-        badges.append(
-            f"🏷️ -{pct_ref:.1f}% debajo de tu referencia ({format_mxn(ref_price)})"
-        )
+
+    # Comparación directa contra el último precio reportado (baja, subida o igual)
+    if prev_price is not None:
+        prev_r = round(float(prev_price), 2)
+        if price < prev_r:
+            drop = prev_r - price
+            pct_drop = (drop / prev_r) * 100
+            badges.append(
+                f"📉 Bajó {format_mxn(drop)} (-{pct_drop:.1f}%) vs reporte anterior ({format_mxn(prev_r)})"
+            )
+        elif price > prev_r:
+            rise = price - prev_r
+            pct_rise = (rise / prev_r) * 100
+            badges.append(
+                f"📈 Subió {format_mxn(rise)} (+{pct_rise:.1f}%) vs reporte anterior ({format_mxn(prev_r)})"
+            )
+        else:
+            badges.append(f"➖ Igual al reporte anterior ({format_mxn(prev_r)})")
+
+    # Oferta tachada en la tienda
+    if old_price and round(float(old_price), 2) > price:
+        old_r = round(float(old_price), 2)
+        pct = ((old_r - price) / old_r) * 100
+        badges.append(f"🔥 Oferta en tienda: -{pct:.1f}% (antes {format_mxn(old_r)})")
+
+    # Comparación contra tu precio de referencia
+    if price < ref_price:
+        pct_ref = ((ref_price - price) / ref_price) * 100
+        badges.append(f"🏷️ -{pct_ref:.1f}% debajo de tu referencia ({format_mxn(ref_price)})")
+    elif price > ref_price:
+        pct_ref = ((price - ref_price) / ref_price) * 100
+        badges.append(f"🏷️ +{pct_ref:.1f}% arriba de tu referencia ({format_mxn(ref_price)})")
+    else:
+        badges.append(f"🏷️ Igual a tu referencia ({format_mxn(ref_price)})")
+
     if offer.get("tag"):
         badges.append(f"Etiqueta: {offer['tag']}")
 
-    badge_block = "\n".join(badges) if badges else "Precio regular monitoreado (nuevo mínimo detectado)"
+    badge_block = "\n".join(badges)
 
     delivery_raw = offer.get("delivery") or ""
     if delivery_raw:
@@ -346,15 +352,14 @@ def build_offer_message(
     else:
         delivery_text = f"En stock (confirmar cobertura exacta a CP {cp} en checkout)"
 
-    # Mantener compacto (<= 1000 chars) para enviarlo como caption de la imagen en WhatsApp
     lines = [
         reason_header,
         "",
         f"💰 *Precio:* {format_mxn(price)}",
+        f"{badge_block}",
         f"🎮 *Producto:* {offer['title']}",
         f"🏪 *Tienda:* {offer['source']}",
         f"📦 *Envío:* {delivery_text}",
-        f"{badge_block}",
         f"🛒 *Link directo:* {direct_link}",
         "",
         f"⚠️ Verifica que diga nuevo y vendido por {offer['source']}.",
@@ -363,27 +368,7 @@ def build_offer_message(
     return "\n".join(lines)
 
 
-def should_send_inactivity_notice(state: Dict[str, Any], config: Dict[str, Any]) -> bool:
-    days_limit = int(config.get("inactivity_notice_days", 50))
-    if days_limit <= 0:
-        return False
-
-    now = datetime.now(timezone.utc)
-    ref_ts = state.get("last_notification_utc") or state.get("last_inactivity_notice_utc")
-    if not ref_ts:
-        return False
-    try:
-        last_dt = datetime.fromisoformat(ref_ts.replace("Z", "+00:00"))
-    except ValueError:
-        return False
-    return (now - last_dt) >= timedelta(days=days_limit)
-
-
 def handle_sleep_signal(signum, _frame):
-    """
-    Si el bot corre en un servicio que se duerme o envía SIGTERM antes de pausarse
-    (por ejemplo Render Free), avisa 'No se ha encontrado ofertas'.
-    """
     global _shutdown_notified
     if _shutdown_notified or _sent_message_in_run:
         sys.exit(0)
@@ -418,7 +403,8 @@ def main() -> None:
         "last_store": None,
         "last_check_utc": None,
         "last_notification_utc": None,
-        "last_inactivity_notice_utc": None,
+        "last_day_culiacan": None,
+        "seen_today": [],
     })
 
     recipients = get_recipients(config)
@@ -427,90 +413,101 @@ def main() -> None:
         sys.exit(1)
 
     now_iso = datetime.now(timezone.utc).isoformat()
+    today_culiacan = now_culiacan_dt().strftime("%Y-%m-%d")
+
+    # Reinicia el registro del día al cambiar de fecha en Culiacán (UTC-7)
+    seen_today: List[str] = state.get("seen_today") if isinstance(state.get("seen_today"), list) else []
+    if state.get("last_day_culiacan") != today_culiacan:
+        seen_today = []
+        state["last_day_culiacan"] = today_culiacan
+
     best_offer, query_ok = find_best_offer(config)
 
     if not query_ok:
-        print("[ERROR] Fallaron todas las consultas a SerpApi; no se actualiza stock para evitar falsas alertas.")
+        print("[ERROR] Fallaron todas las consultas a SerpApi; no se actualiza estado.")
         sys.exit(1)
 
     state["last_check_utc"] = now_iso
     prev_in_stock: Optional[bool] = state.get("in_stock")
     prev_price: Optional[float] = state.get("last_notified_price")
 
-    # CASO 1: Producto agotado (sin ofertas válidas en ninguna tienda oficial)
+    # CASO 1: Sin stock disponible en tiendas oficiales
     if best_offer is None:
         print("[INFO] No se encontraron ofertas válidas en stock.")
-        if prev_in_stock is True:
-            msg = (
-                "🚫 *Xbox Series X 1TB AGOTADA*\n\n"
-                "Actualmente no se encontró stock nuevo con envío en las tiendas oficiales de México "
-                f"(referencia previa: {state.get('last_store') or 'N/A'}).\n"
-                "Te avisaremos en cuanto vuelva a estar disponible.\n"
-                f"🕒 {now_culiacan_str()}"
-            )
-            if broadcast_whatsapp(recipients, msg):
+        out_fp = "AGOTADO"
+
+        if out_fp in seen_today:
+            print("[INFO] Ya se reportó agotado hoy -> enviando 'no se encontro nada nuevo'.")
+            if broadcast_whatsapp(recipients, "no se encontro nada nuevo"):
                 state["last_notification_utc"] = now_iso
-        elif should_send_inactivity_notice(state, config):
-            msg = (
-                "😴 *No se ha encontrado ofertas*\n"
-                "El bot sigue activo revisando tiendas oficiales 3 veces al día.\n"
-                f"🕒 {now_culiacan_str()}"
-            )
+        else:
+            if prev_in_stock is True:
+                msg = (
+                    "🚫 *Xbox Series X 1TB AGOTADA*\n\n"
+                    "No se encontró stock nuevo con envío en las tiendas oficiales de México "
+                    f"(referencia previa: {state.get('last_store') or 'N/A'}).\n"
+                    f"🕒 {now_culiacan_str()}"
+                )
+            else:
+                msg = (
+                    "🚫 *Reporte de revisión: Sin stock disponible*\n\n"
+                    "No se encontró Xbox Series X 1TB nueva con envío en tiendas oficiales.\n"
+                    f"🕒 {now_culiacan_str()}"
+                )
             if broadcast_whatsapp(recipients, msg):
-                state["last_inactivity_notice_utc"] = now_iso
+                seen_today.append(out_fp)
+                state["last_notification_utc"] = now_iso
 
         state["in_stock"] = False
+        state["seen_today"] = seen_today
         save_json(STATE_PATH, state)
         return
 
     # CASO 2: Sí hay oferta válida en stock
-    current_price = best_offer["price"]
+    current_price = round(float(best_offer["price"]), 2)
+    offer_fp = make_offer_fingerprint(best_offer)
     print(f"[INFO] Mejor oferta: {format_mxn(current_price)} | {best_offer['source']} | {best_offer['title']}")
 
-    notify = False
-    header = ""
+    # Si ya se encontró exactamente la misma oferta hoy (precio + tienda + producto)
+    if offer_fp in seen_today:
+        print("[INFO] Misma oferta ya reportada hoy -> enviando 'no se encontro nada nuevo'.")
+        if broadcast_whatsapp(recipients, "no se encontro nada nuevo"):
+            state["last_notification_utc"] = now_iso
+        state["in_stock"] = True
+        state["seen_today"] = seen_today
+        save_json(STATE_PATH, state)
+        return
 
+    # Primera revisión del día o cambio de precio / tienda / producto
     if prev_in_stock is False:
-        notify = True
         header = "✅ *¡XBOX SERIES X 1TB VOLVIÓ A ESTAR DISPONIBLE!*"
     elif prev_price is None:
-        notify = True
-        header = "🎮 *MONITOR ACTIVO: MEJOR PRECIO INICIAL DETECTADO*"
-    elif current_price < float(prev_price):
-        notify = True
-        header = "🚨 *¡BAJÓ DE PRECIO! NUEVO MÍNIMO DETECTADO*"
-
-    if notify:
-        direct_link = resolve_direct_store_link(best_offer, config)
-        msg = build_offer_message(
-            offer=best_offer,
-            direct_link=direct_link,
-            config=config,
-            prev_price=prev_price,
-            reason_header=header,
-        )
-        sent = broadcast_whatsapp(recipients, msg, image_url=best_offer.get("thumbnail"))
-        if sent:
-            state["last_notified_price"] = current_price
-            state["last_product_title"] = best_offer["title"]
-            state["last_store"] = best_offer["source"]
-            state["last_notification_utc"] = now_iso
+        header = "🎮 *REPORTE DE PRECIO (INICIAL)*"
+    elif current_price < round(float(prev_price), 2):
+        header = "📉 *¡BAJÓ DE PRECIO!*"
+    elif current_price > round(float(prev_price), 2):
+        header = "📈 *SUBIÓ DE PRECIO*"
     else:
-        print(
-            f"[INFO] Sin mejora ({format_mxn(current_price)} >= último aviso {format_mxn(prev_price)}). "
-            "No se envía mensaje."
-        )
-        if should_send_inactivity_notice(state, config):
-            msg = (
-                "😴 *No se ha encontrado ofertas*\n"
-                f"Precio más bajo actual: {format_mxn(current_price)} en {best_offer['source']} "
-                f"(no mejora tu último aviso de {format_mxn(prev_price)}).\n"
-                f"🕒 {now_culiacan_str()}"
-            )
-            if broadcast_whatsapp(recipients, msg):
-                state["last_inactivity_notice_utc"] = now_iso
+        header = "🎮 *REPORTE DE PRECIO (SIN CAMBIO)*"
+
+    direct_link = resolve_direct_store_link(best_offer, config)
+    msg = build_offer_message(
+        offer=best_offer,
+        direct_link=direct_link,
+        config=config,
+        prev_price=prev_price,
+        reason_header=header,
+    )
+    sent = broadcast_whatsapp(recipients, msg, image_url=best_offer.get("thumbnail"))
+    if sent:
+        seen_today.append(offer_fp)
+        state["last_notified_price"] = current_price
+        state["last_product_title"] = best_offer["title"]
+        state["last_store"] = best_offer["source"]
+        state["last_notification_utc"] = now_iso
 
     state["in_stock"] = True
+    state["seen_today"] = seen_today
     save_json(STATE_PATH, state)
 
 

@@ -86,5 +86,5 @@
   ],
   "inactivity_notice_days": 50,
   "send_notice_before_sleep": true,
-  "use_immersive_direct_link": true
+  "use_immersive_direct_link": false
 }
