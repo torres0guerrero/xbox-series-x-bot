@@ -1,9 +1,13 @@
 {
-  "last_notified_price": 14449.0,
+  "last_notified_price": 14014.06,
   "in_stock": true,
-  "last_product_title": "Consola Xbox Series X 1TB",
+  "last_product_title": "Microsoft Consola Xbox Series X 1tb Diablo IV",
   "last_store": "Sam's Club",
-  "last_check_utc": "2026-12-28T14:03:56.433284+00:00",
-  "last_notification_utc": "2026-12-28T14:03:56.433284+00:00",
-  "last_inactivity_notice_utc": null
+  "last_check_utc": "2026-12-28T22:57:35.747517+00:00",
+  "last_notification_utc": "2026-12-28T22:57:35.747517+00:00",
+  "last_inactivity_notice_utc": null,
+  "last_day_culiacan": "2026-12-28",
+  "seen_today": [
+    "14014.06|sam's club|microsoft consola xbox series x 1tb diablo iv"
+  ]
 }
