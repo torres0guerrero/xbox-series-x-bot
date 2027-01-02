@@ -1,14 +1,15 @@
 {
-  "last_notified_price": 27999.0,
+  "last_notified_price": 14449.0,
   "in_stock": true,
-  "last_product_title": "Consola xbox serie x4k 120fbp 1tb ssd model 1882 + mochila para laptop de elctronics",
-  "last_store": "Elektra",
-  "last_check_utc": "2027-01-01T21:57:34.634377+00:00",
-  "last_notification_utc": "2027-01-01T21:57:34.634377+00:00",
+  "last_product_title": "Consola Xbox Series X 1TB",
+  "last_store": "Sam's Club",
+  "last_check_utc": "2027-01-02T01:55:52.787874+00:00",
+  "last_notification_utc": "2027-01-02T01:55:52.787874+00:00",
   "last_inactivity_notice_utc": null,
   "last_day_culiacan": "2027-01-01",
   "seen_today": [
     "14014.06|sam's club|microsoft consola xbox series x 1tb diablo iv",
-    "27999.00|elektra|consola xbox serie x4k 120fbp 1tb ssd model 1882 + mochila para laptop de elctronics"
+    "27999.00|elektra|consola xbox serie x4k 120fbp 1tb ssd model 1882 + mochila para laptop de elctronics",
+    "14449.00|sam's club|consola xbox series x 1tb"
   ]
 }
